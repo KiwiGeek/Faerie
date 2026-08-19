@@ -7,9 +7,9 @@ using Xunit;
 namespace Faerie.Tests;
 
 /// <summary>
-/// Tests for the platform-aware in-TUI window controls (issue #116). These cover the pure layout and
-/// hit-test logic only; the rendering and pointer wiring live in <see cref="TerminalControl"/> and are
-/// exercised by manual GUI smoke tests.
+/// Tests for the platform-aware in-TUI window controls (issues #116 and #124). These cover the pure
+/// layout, hit-test, cell-snap, and Aero-dock geometry only; the rendering and pointer wiring live in
+/// <see cref="TerminalControl"/> / <see cref="TerminalWindow"/> and are exercised by manual GUI smoke tests.
 /// </summary>
 public sealed class WindowChromeTests
 {
@@ -174,6 +174,51 @@ public sealed class WindowChromeTests
         (double w, double h) = WindowCellSnap.Snap(1, 1, cellWidth: 10, cellHeight: 20, minWidth: 0, minHeight: 0);
         Assert.Equal(10, w);
         Assert.Equal(20, h);
+    }
+
+    // ---- Aero Snap dock detection (issue #124) --------------------------------------------
+
+    [Theory]
+    [InlineData(0, 0, 960, 1040)]       // left half
+    [InlineData(960, 0, 960, 1040)]     // right half
+    [InlineData(0, 0, 960, 520)]        // top-left quarter
+    [InlineData(960, 0, 960, 520)]      // top-right quarter
+    [InlineData(0, 520, 960, 520)]      // bottom-left quarter
+    [InlineData(960, 520, 960, 520)]    // bottom-right quarter
+    public void OsSnap_IsDocked_MatchesHalvesAndQuarters(int x, int y, int w, int h)
+    {
+        Assert.True(WindowOsSnap.IsDocked(x, y, w, h, workX: 0, workY: 0, workWidth: 1920, workHeight: 1040));
+    }
+
+    [Fact]
+    public void OsSnap_IsDocked_AllowsTolerance()
+    {
+        Assert.True(WindowOsSnap.IsDocked(5, 2, 955, 1035, 0, 0, 1920, 1040));
+    }
+
+    [Fact]
+    public void OsSnap_IsDocked_OddWorkArea_UsesRemainderOnRightAndBottom()
+    {
+        // 1921 / 2 = 960, remainder 961 on the right; 1041 / 2 = 520, remainder 521 on the bottom.
+        Assert.True(WindowOsSnap.IsDocked(960, 0, 961, 1041, 0, 0, 1921, 1041));
+        Assert.True(WindowOsSnap.IsDocked(960, 520, 961, 521, 0, 0, 1921, 1041));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 900, 1040)]       // almost-left-half, too narrow
+    [InlineData(200, 200, 960, 600)]    // floating
+    [InlineData(0, 0, 1920, 1040)]      // full work area is maximize, not a dock
+    [InlineData(20, 0, 960, 1040)]      // past tolerance on X
+    public void OsSnap_IsDocked_RejectsNearMissesAndFullWorkArea(int x, int y, int w, int h)
+    {
+        Assert.False(WindowOsSnap.IsDocked(x, y, w, h, workX: 0, workY: 0, workWidth: 1920, workHeight: 1040));
+    }
+
+    [Fact]
+    public void OsSnap_IsDocked_RejectsNonPositiveExtents()
+    {
+        Assert.False(WindowOsSnap.IsDocked(0, 0, 0, 1040, 0, 0, 1920, 1040));
+        Assert.False(WindowOsSnap.IsDocked(0, 0, 960, 1040, 0, 0, 0, 1040));
     }
 
     // ---- title-bar insets reserve room for the controls (no overlap) ----------------------

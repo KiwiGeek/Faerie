@@ -175,3 +175,59 @@ public static class WindowCellSnap
         return Math.Max(minCells, Math.Max(1, cells));
     }
 }
+
+/// <summary>
+/// Detects whether a window's pixel bounds match a Windows Aero Snap dock (left/right half or any
+/// quarter of the work area). Used to skip cell-snapping so the OS snap stays put (issue #124).
+/// Pure integer geometry — no Avalonia window types — so it is unit-testable.
+/// </summary>
+public static class WindowOsSnap
+{
+    /// <summary>Pixel slack allowed when matching a snap region (DWM insets, odd work-area sizes).</summary>
+    public const int DefaultTolerancePx = 8;
+
+    /// <summary>
+    /// True when <paramref name="windowX"/>/<paramref name="windowY"/>/<paramref name="windowWidth"/>/
+    /// <paramref name="windowHeight"/> fill the left half, right half, or any quarter of the work area.
+    /// A full-work-area rect is not treated as docked (that is maximize).
+    /// </summary>
+    public static bool IsDocked(
+        int windowX, int windowY, int windowWidth, int windowHeight,
+        int workX, int workY, int workWidth, int workHeight,
+        int tolerancePx = DefaultTolerancePx)
+    {
+        if (windowWidth <= 0 || windowHeight <= 0 || workWidth <= 0 || workHeight <= 0)
+            return false;
+
+        int t = Math.Max(0, tolerancePx);
+        int halfW = workWidth / 2;
+        int restW = workWidth - halfW;
+        int halfH = workHeight / 2;
+        int restH = workHeight - halfH;
+
+        // Left / right halves (full work-area height).
+        if (Matches(windowX, windowY, windowWidth, windowHeight, workX, workY, halfW, workHeight, t))
+            return true;
+        if (Matches(windowX, windowY, windowWidth, windowHeight, workX + halfW, workY, restW, workHeight, t))
+            return true;
+
+        // Four quarters.
+        if (Matches(windowX, windowY, windowWidth, windowHeight, workX, workY, halfW, halfH, t))
+            return true;
+        if (Matches(windowX, windowY, windowWidth, windowHeight, workX + halfW, workY, restW, halfH, t))
+            return true;
+        if (Matches(windowX, windowY, windowWidth, windowHeight, workX, workY + halfH, halfW, restH, t))
+            return true;
+        if (Matches(windowX, windowY, windowWidth, windowHeight, workX + halfW, workY + halfH, restW, restH, t))
+            return true;
+
+        return false;
+    }
+
+    private static bool Matches(
+        int x, int y, int w, int h,
+        int tx, int ty, int tw, int th,
+        int t) =>
+        Math.Abs(x - tx) <= t && Math.Abs(y - ty) <= t
+        && Math.Abs(w - tw) <= t && Math.Abs(h - th) <= t;
+}

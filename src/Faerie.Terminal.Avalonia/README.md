@@ -81,20 +81,26 @@ Advanced hooks:
 
 ## Borderless, fully-TUI window chrome
 
-By default the window is borderless (`SystemDecorations="None"`): the whole window is the character
-grid, and the window controls are drawn *inside* the TUI on row 0 (the title row). Placement follows
-the host OS — a red/yellow/green traffic-light cluster at the top-left on macOS, and
-minimize/maximize/close at the top-right on Windows and Linux.
+By default the window is visually borderless: the whole window is the character grid, and the window
+controls are drawn *inside* the TUI on row 0 (the title row). Native caption styles are kept underneath
+so Windows Aero Snap still works (Win+arrows, drag-to-edge, and the Win11 Snap Layouts flyout on the
+maximize cell). Placement follows the host OS — a red/yellow/green traffic-light cluster at the
+top-left on macOS, and minimize/maximize/close at the top-right on Windows and Linux.
 
 - **Move**: drag the title row (anywhere except the buttons). Double-click the title row to
   maximize/restore.
 - **Resize**: drag any edge or corner (the outer few pixels); the cursor changes to a resize arrow.
-- **Controls**: click the drawn buttons to minimize, maximize/restore, or close.
-- **Cell-snapped sizing**: in the normal (non-maximized) state the window snaps to a whole number of
-  character cells, so there is never a black border between the window edge and the text. Zooming
-  (`Ctrl`+`+`/`-`/`0`, or `Ctrl`+mouse wheel) keeps the window as close to its current size as possible
-  and reflows the grid to the new font size, snapping back to the nearest whole cell. A centered border
-  appears only when maximized or fullscreen (`F11`), to preserve font fidelity.
+- **Controls**: click the drawn buttons to minimize, maximize/restore, or close. On Windows 11,
+  hovering the maximize cell shows Snap Layouts.
+- **Aero Snap**: Win+Left/Right/Up/Down and drag-to-edge dock the window. Cell-snapping is suspended
+  while the window is OS-docked to a half or quarter of the work area (a small gutter is OK) and
+  resumes when the window is floating again.
+- **Cell-snapped sizing**: in the normal (non-maximized, non-docked) state the window snaps to a whole
+  number of character cells, so there is never a black border between the window edge and the text.
+  Zooming (`Ctrl`+`+`/`-`/`0`, or `Ctrl`+ mouse wheel) keeps the window as close to its current size as
+  possible and reflows the grid to the new font size, snapping back to the nearest whole cell. A
+  centered border appears only when maximized, fullscreen (`F11`), or OS-snapped, to preserve font
+  fidelity.
 - **Title bar**: the controls sit on the title row and never overlap the game's title text (the engine
   composes the bar clear of the reserved button columns). If a game defines no title bar of its own,
   the window title is drawn there by default so the row still reads as a title bar.

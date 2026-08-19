@@ -1,8 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Threading;
 
 namespace Faerie.Terminal.Avalonia;
@@ -14,6 +16,15 @@ namespace Faerie.Terminal.Avalonia;
 public class TerminalWindow : Window
 {
     private readonly ImageLightbox _lightbox = new();
+    private readonly Border _maximizeHitTarget = new()
+    {
+        Background = Brushes.Transparent,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Top,
+        IsHitTestVisible = false,
+        IsVisible = false,
+        ZIndex = 1,
+    };
     private bool _useTuiWindowChrome = true;
     private bool _adjustingSize;   // guards re-entrant Width/Height writes while snapping
     private bool _chromeReady;     // true once the constructor has wired up Terminal (OnPropertyChanged fires during the base ctor, before that)
@@ -27,16 +38,21 @@ public class TerminalWindow : Window
         MinWidth = 480;
         MinHeight = 300;
 
+        Win32Properties.SetNonClientHitTestResult(_maximizeHitTarget, Win32Properties.Win32HitTestValue.MaxButton);
+
         Terminal = new TerminalControl();
         Grid root = new();
         root.Children.Add(Terminal);
+        root.Children.Add(_maximizeHitTarget);
         root.Children.Add(_lightbox);
         Content = root;
 
         Terminal.WindowControlInvoked += OnWindowControlInvoked;
         Terminal.WindowMoveRequested += OnWindowMoveRequested;
         Terminal.WindowResizeRequested += OnWindowResizeRequested;
-        Terminal.CellMetricsChanged += SnapToCellGrid;
+        Terminal.CellMetricsChanged += OnCellMetricsChanged;
+        Terminal.Resized += UpdateMaximizeHitTarget;
+        Terminal.LayoutUpdated += (_, _) => UpdateMaximizeHitTarget();
         Terminal.IllustrationActivated += OnIllustrationActivated;
         _lightbox.Closed += RestoreTerminalFocus;
 
@@ -79,25 +95,37 @@ public class TerminalWindow : Window
     private void OnWindowResizeRequested((WindowEdge Edge, PointerPressedEventArgs Args) request) =>
         BeginResizeDrag(request.Edge, request.Args);
 
-    // ---- cell-snapped sizing (issue #116) -------------------------------------------------
+    private void OnCellMetricsChanged()
+    {
+        SnapToCellGrid();
+        UpdateMaximizeHitTarget();
+    }
+
+    // ---- cell-snapped sizing (issue #116) + Aero Snap (issue #124) ------------------------
 
     /// <summary>
     /// Reacts to client-size / window-state changes by snapping the window to a whole number of cells so
-    /// the grid meets the window edges with no black border. Skipped when native chrome is used or the
-    /// window is maximized/fullscreen (where a centred border is acceptable to preserve font fidelity).
+    /// the grid meets the window edges with no black border. Skipped when native chrome is used, the
+    /// window is maximized/fullscreen (where a centred border is acceptable to preserve font fidelity),
+    /// or Windows has Aero-snapped the window to a half/quarter of the work area.
     /// </summary>
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
         if (change.Property == ClientSizeProperty || change.Property == WindowStateProperty)
+        {
             SnapToCellGrid();
+            UpdateMaximizeHitTarget();
+        }
         if (change.Property == TitleProperty && _chromeReady)
             Terminal.WindowTitle = Title;
     }
 
     private void SnapToCellGrid()
     {
-        if (!_chromeReady || _adjustingSize || !_useTuiWindowChrome || WindowState != WindowState.Normal) return;
+        if (!_chromeReady || _adjustingSize || !_useTuiWindowChrome || WindowState != WindowState.Normal)
+            return;
+        if (IsOsDocked()) return;
 
         double cellW = Terminal.CellPixelWidth, cellH = Terminal.CellPixelHeight;
         if (cellW <= 0 || cellH <= 0) return;
@@ -105,6 +133,22 @@ public class TerminalWindow : Window
         (double w, double h) = WindowCellSnap.Snap(
             ClientSize.Width, ClientSize.Height, cellW, cellH, MinWidth, MinHeight);
         SetClientPixelSize(w, h);
+    }
+
+    private bool IsOsDocked()
+    {
+        Screen? screen = Screens?.ScreenFromWindow(this);
+        if (screen is null) return false;
+
+        double scale = DesktopScaling;
+        if (scale <= 0) scale = 1;
+
+        PixelPoint pos = Position;
+        int width = Math.Max(1, (int)Math.Round(ClientSize.Width * scale));
+        int height = Math.Max(1, (int)Math.Round(ClientSize.Height * scale));
+        PixelRect work = screen.WorkingArea;
+        return WindowOsSnap.IsDocked(
+            pos.X, pos.Y, width, height, work.X, work.Y, work.Width, work.Height);
     }
 
     private void SetClientPixelSize(double width, double height)
@@ -144,16 +188,64 @@ public class TerminalWindow : Window
 
     private void ApplyWindowChromeMode()
     {
-        SystemDecorations = _useTuiWindowChrome ? SystemDecorations.None : SystemDecorations.Full;
+        if (_useTuiWindowChrome)
+        {
+            // Full decorations keep WS_CAPTION / WS_THICKFRAME / WS_MAXIMIZEBOX so Aero Snap works;
+            // extend-client + NoChrome hide the OS caption so the TUI still owns the chrome (#124).
+            SystemDecorations = SystemDecorations.Full;
+            ExtendClientAreaToDecorationsHint = true;
+            ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
+            ExtendClientAreaTitleBarHeightHint = 0;
+        }
+        else
+        {
+            SystemDecorations = SystemDecorations.Full;
+            ExtendClientAreaToDecorationsHint = false;
+            ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.Default;
+            ExtendClientAreaTitleBarHeightHint = -1;
+        }
+
         Terminal.ShowWindowControls = _useTuiWindowChrome;
         Terminal.WindowControlPlatform = HostPlatformDetector.Current;
         Terminal.WindowTitle = Title;
+        UpdateMaximizeHitTarget();
+    }
+
+    private void UpdateMaximizeHitTarget()
+    {
+        if (_chromeReady
+            && _useTuiWindowChrome
+            && OperatingSystem.IsWindows()
+            && WindowState != WindowState.FullScreen
+            && Terminal.TryGetWindowControlBounds(WindowControlKind.Maximize, out Rect bounds))
+        {
+            if (_maximizeHitTarget.IsVisible
+                && Math.Abs(_maximizeHitTarget.Width - bounds.Width) < 0.5
+                && Math.Abs(_maximizeHitTarget.Height - bounds.Height) < 0.5
+                && Math.Abs(_maximizeHitTarget.Margin.Left - bounds.X) < 0.5
+                && Math.Abs(_maximizeHitTarget.Margin.Top - bounds.Y) < 0.5)
+                return;
+
+            _maximizeHitTarget.Width = bounds.Width;
+            _maximizeHitTarget.Height = bounds.Height;
+            _maximizeHitTarget.Margin = new Thickness(bounds.X, bounds.Y, 0, 0);
+            _maximizeHitTarget.IsVisible = true;
+            _maximizeHitTarget.IsHitTestVisible = true;
+            return;
+        }
+
+        if (!_maximizeHitTarget.IsVisible && !_maximizeHitTarget.IsHitTestVisible)
+            return;
+
+        _maximizeHitTarget.IsVisible = false;
+        _maximizeHitTarget.IsHitTestVisible = false;
     }
 
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
         Terminal.Focus();
+        UpdateMaximizeHitTarget();
     }
 
     protected override void OnClosing(WindowClosingEventArgs e)

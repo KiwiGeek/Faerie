@@ -34,7 +34,9 @@ The project is named **Faerie** — a nod to **F**luent **A**dventure **E**ngine
 - `Faerie.Terminal.Avalonia` — the Avalonia "fake terminal" front end. Borderless by default: the whole
   window is the character grid, with window controls drawn in the TUI (macOS traffic lights top-left;
   minimize/maximize/close top-right on Windows/Linux), drag-to-move, edge/corner resize, and cell-snapped
-  sizing so there is no black border except when maximized/fullscreen ([#116](https://github.com/KiwiGeek/Faerie/issues/116)).
+  sizing so there is no black border except when maximized/fullscreen/OS-snapped
+  ([#116](https://github.com/KiwiGeek/Faerie/issues/116)). Windows Aero Snap (keyboard, drag-to-edge,
+  Win11 Snap Layouts) works with the TUI chrome ([#124](https://github.com/KiwiGeek/Faerie/issues/124)).
   Opt out with `.WithTuiWindowChrome(false)`.
 - `Faerie.Terminal.Headless` — script replay and transcript logging, no UI ([#69](https://github.com/KiwiGeek/Faerie/issues/69)); published on NuGet for third-party games and test harnesses.
 - `Faerie.Terminal.Console` — planned stdout/console front end ([#43](https://github.com/KiwiGeek/Faerie/issues/43)).

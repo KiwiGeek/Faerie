@@ -178,6 +178,35 @@ public sealed class TerminalControl : Control
     /// <summary>Height of one character cell in device-independent pixels (0 until first measured).</summary>
     public double CellPixelHeight => _cellHeight;
 
+    /// <summary>
+    /// DIP bounds of a TUI window-control cell relative to this control, using the same centering
+    /// offsets as <see cref="Render"/>. Returns false when chrome is hidden, the cell size is unknown,
+    /// or the cluster does not fit (so <paramref name="kind"/> has no cell).
+    /// </summary>
+    public bool TryGetWindowControlBounds(WindowControlKind kind, out Rect bounds)
+    {
+        bounds = default;
+        if (!_showWindowControls || _buffer is null || _cellWidth <= 0 || _cellHeight <= 0)
+            return false;
+
+        int? column = null;
+        foreach (WindowControlCell cell in WindowControlLayout.Compute(WindowControlPlatform, _buffer.Columns))
+        {
+            if (cell.Kind != kind) continue;
+            column = cell.Column;
+            break;
+        }
+
+        if (column is null) return false;
+
+        double gridW = _buffer.Columns * _cellWidth;
+        double gridH = _buffer.Rows * _cellHeight;
+        double offsetX = Math.Max(0, Math.Floor((Bounds.Width - gridW) / 2));
+        double offsetY = Math.Max(0, Math.Floor((Bounds.Height - gridH) / 2));
+        bounds = new Rect(offsetX + column.Value * _cellWidth, offsetY, _cellWidth, _cellHeight);
+        return true;
+    }
+
     private TerminalBuffer? _buffer;
     public TerminalBuffer? Buffer
     {
