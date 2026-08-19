@@ -41,7 +41,9 @@ public static class Scoring
     }
 
     /// <summary>One treasure tracked for dynamic trophy-case scoring.</summary>
+    /// <param name="Treasure">The treasure being tracked.</param>
     /// <param name="Bit">Trophy-case slot; treasures sharing a bit contribute only the highest <see cref="CasePoints"/> present.</param>
+    /// <param name="CasePoints">Points counted while this treasure is in the case.</param>
     /// <param name="TouchPoints">One-time points for first take.</param>
     /// <param name="TouchBit">Touch-score bit; defaults to <paramref name="Bit"/>. Use a distinct bit when touch points are independent (e.g. Zork egg and canary).</param>
     public readonly record struct TrophyEntry(Thing Treasure, int Bit, int CasePoints, int TouchPoints = 0, int TouchBit = -1)

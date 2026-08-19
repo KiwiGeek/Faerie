@@ -1,4 +1,5 @@
 using Faerie.Model;
+using Faerie.Presentation;
 using Faerie.Runtime;
 
 namespace Faerie.Building;
@@ -105,6 +106,16 @@ public static class RoomFluent
 
     /// <summary>Sets a dynamic one-line title for Sierra-style room banners.</summary>
     public static Room ShortTitle(this Room room, Func<GameContext, string> factory) { room.ShortTitleFactory = factory; return room; }
+
+    /// <summary>Shows a still picture of this room in the Avalonia host (ignored headless).</summary>
+    public static Room Illustrated(this Room room, RoomArt art) { room.Art = art; return room; }
+
+    /// <summary>Chooses a still picture from game state (time of day, who is present, …).</summary>
+    public static Room Illustrated(this Room room, Func<GameContext, RoomArt?> factory)
+    {
+        room.ArtFactory = factory;
+        return room;
+    }
 
     /// <summary>Marks the room as dark (needs a light source or <see cref="LitWhen"/> to see).</summary>
     public static Room Dark(this Room room, bool dark = true) { room.IsDark = dark; return room; }

@@ -31,6 +31,12 @@ public interface ITerminal
     /// <summary>Clears the screen and resets the cursor to the top-left.</summary>
     void Clear();
 
+    /// <summary>
+    /// Inserts a location illustration into the scrollback (a block of rows that the host paints as
+    /// a bitmap). Default is a no-op so headless terminals and tests need not implement it.
+    /// </summary>
+    void WriteImage(string spec) { }
+
     // ---- optional title / status bars -----------------------------------------------------
     // Implemented by the framebuffer terminal; no-ops elsewhere (console, tests).
 

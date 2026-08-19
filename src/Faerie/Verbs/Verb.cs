@@ -47,6 +47,9 @@ public sealed class Verb
     /// </summary>
     public List<string> Prepositions { get; } = [];
 
+    /// <summary>When false, the command does not advance time (like HELP or SCORE).</summary>
+    public bool TakesTurn { get; set; } = true;
+
     /// <summary>When true, the verb cannot be performed in a dark room.</summary>
     public bool RequiresLight { get; set; }
 

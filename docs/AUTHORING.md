@@ -260,6 +260,73 @@ var bar = b.Room("The Bar")
 
 See [Sierra-style room banners](#sierra-style-room-banners) below.
 
+### Location illustrations (stills)
+
+The Avalonia host can paint a **still picture in the transcript**, Infocom-style: room name, then
+the picture, then the description. Headless replay and tests ignore pictures (`WriteImage` is a
+no-op unless the host implements it). The engine never loads pixels — it only passes a spec string
+to the terminal. `RoomArt` lives in `Faerie.Presentation`.
+
+Embed PNGs in the game project as Avalonia resources. The URI uses the **assembly name**, not the
+project folder:
+
+```xml
+<ItemGroup>
+  <AvaloniaResource Include="Assets\Rooms\*.png" />
+</ItemGroup>
+```
+
+```csharp
+var hall = b.Room("Entrance Hall")
+    .Describe("A grand, ruined hall. Dust hangs in the air.")
+    .Illustrated(RoomArt.Embedded("avares://MyGame/Assets/Rooms/hall.png"));
+```
+
+`RoomArt.File(@"C:\art\hall.png")` works for loose files during development. Prefer embedded
+resources for a shippable game.
+
+**When the picture is shown.** `LOOK` always reprints it. Entering a room reprints it. `WAIT` and
+other turns reprint it only if the resolved spec **changed** (so a static still is not spammed).
+Dark rooms show no picture until they are lit. If you replace the default room presentation with
+`DescribeRoom`, call `ctx.Engine.PrintRoomArt()` yourself. If art depends on state that changes
+without a room describe (an NPC arriving, a flag), call `ctx.Engine.PrintRoomArt(force: true)`.
+
+**Dynamic stills.** Pass a factory when the picture depends on time of day, lighting, or who is
+present:
+
+```csharp
+hall.Illustrated(ctx =>
+{
+    string hour = ctx.Get(night) ? "night" : "day";
+    return RoomArt.Embedded($"avares://MyGame/Assets/Rooms/hall-{hour}.png");
+});
+```
+
+**Character overlays.** `WithOverlay` composites a sprite over the location still. The sprite should
+sit on a **chroma-key** background (generated “magenta” is usually dusty fuchsia around
+`(230, 10, 220)`, not exact `#FF00FF` — the host keys on `min(R,B) − G`). The sprite is drawn on the
+**right**, slightly clipped off the bottom (and side). Filenames that contain `-sit-` (for example
+`hero-sit-wary.png`) use a sitting crop; anything else uses a standing crop.
+
+```csharp
+RoomArt still = RoomArt.Embedded("avares://MyGame/Assets/Rooms/camp.png");
+if (npcHere)
+    still = still.WithOverlay("avares://MyGame/Assets/Sprites/hero-sit-calm.png");
+return still;
+```
+
+Keep location stills **empty of people** if you overlay a sprite; otherwise you get two figures.
+
+**Limits (Avalonia host):**
+
+- Pictures occupy a block of **6–20** text rows, letterboxed or pillarboxed, never stretched.
+- Only the Avalonia fake terminal paints bitmaps. Console/headless hosts skip them.
+- Click a still to open a lightbox (Escape / click / Enter to close).
+- One overlay sprite per still. No animation, no sound, no layered parallax.
+- Overlay lighting is whatever you painted; it will not match every room and hour.
+
+Tests can observe `engine.ShowRoomArt` (the `RoomArt` handle) without decoding PNGs.
+
 ---
 
 ## 4. Things: items, scenery, and containers
@@ -574,6 +641,7 @@ var pray = b.DefineVerb("pray", ["pray", "kneel"], VerbForms.Intransitive, ctx =
     ctx.Say("You bow your head. A strange calm settles over you.");
     return VerbResult.Done;
 });
+pray.TakesTurn = false;   // optional: HELP-like verbs that should not advance time
 
 // An "unlock X with Y" style verb that takes two objects:
 var bribe = b.DefineVerb("bribe", ["bribe"], VerbForms.Ditransitive | VerbForms.Transitive, ctx =>

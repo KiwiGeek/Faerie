@@ -5,6 +5,8 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using Faerie.Presentation;
 
@@ -35,6 +37,7 @@ public sealed class TerminalControl : Control
     }
 
     private static readonly Cursor HiddenCursor = new(StandardCursorType.None);
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
     private static readonly Cursor ResizeCursorNS = new(StandardCursorType.SizeNorthSouth);
     private static readonly Cursor ResizeCursorWE = new(StandardCursorType.SizeWestEast);
     private static readonly Cursor ResizeCursorNwSe = new(StandardCursorType.TopLeftCorner);
@@ -71,6 +74,7 @@ public sealed class TerminalControl : Control
     private Typeface _typeface;
     private Typeface _boldTypeface;
     private readonly Dictionary<uint, IBrush> _brushCache = [];
+    private readonly Dictionary<string, Bitmap> _imageCache = [];
     private readonly DispatcherTimer _blinkTimer;
 
     private double _fontSize = DefaultFontSize;
@@ -101,6 +105,8 @@ public sealed class TerminalControl : Control
     private int _pointerCol = -1, _pointerRow = -1;
     private WindowControlKind? _hoveredControl;  // window control the pointer is over (chrome row), if any
     private int _windowTop;                      // first visible wrapped-row index (set during Render)
+    private string? _pressedIllustration;        // spec captured on press; click-to-lightbox on matching release
+    private bool _pointerOverIllustration;
 
     // Text selection, stored in wrapped-row coordinates so it survives scrolling/resizing.
     private bool _selecting;                     // a left-drag is in progress
@@ -180,10 +186,22 @@ public sealed class TerminalControl : Control
         {
             if (_buffer is not null) _buffer.Invalidated -= OnBufferInvalidated;
             _buffer = value;
-            if (_buffer is not null) _buffer.Invalidated += OnBufferInvalidated;
+            if (_buffer is not null)
+            {
+                _buffer.Invalidated += OnBufferInvalidated;
+                _buffer.ResolveImageSize = spec =>
+                {
+                    Bitmap? bmp = BitmapFor(spec);
+                    return bmp is null ? null : (bmp.PixelSize.Width, bmp.PixelSize.Height);
+                };
+                SyncImageLayout();
+            }
             InvalidateVisual();
         }
     }
+
+    /// <summary>Raised when the player clicks a location still in the transcript (lightbox).</summary>
+    public event Action<string>? IllustrationActivated;
 
     /// <summary>Raised on a UI thread when the player submits a line of input.</summary>
     public event Action<string>? CommandEntered;
@@ -233,6 +251,9 @@ public sealed class TerminalControl : Control
         _slotPickTcs?.TrySetResult(null);
 
         EndInput();
+        foreach (Bitmap bmp in _imageCache.Values.Distinct())
+            bmp.Dispose();
+        _imageCache.Clear();
         ShuttingDown?.Invoke();
     }
 
@@ -727,7 +748,18 @@ public sealed class TerminalControl : Control
         if (_showWindowControls && TryHandleChromePress(e))
             return;
 
-        if (!HitTestText(e.GetPosition(this), out int row, out int col)) return;
+        Point pos = e.GetPosition(this);
+        if (TryHitIllustration(pos, out string spec))
+        {
+            _pressedIllustration = spec;
+            _selecting = false;
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            return;
+        }
+
+        _pressedIllustration = null;
+        if (!HitTestText(pos, out int row, out int col)) return;
 
         switch (e.ClickCount)
         {
@@ -753,6 +785,16 @@ public sealed class TerminalControl : Control
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
+        if (_pressedIllustration is { } pressed)
+        {
+            _pressedIllustration = null;
+            e.Pointer.Capture(null);
+            if (TryHitIllustration(e.GetPosition(this), out string spec) && spec == pressed)
+                IllustrationActivated?.Invoke(spec);
+            e.Handled = true;
+            return;
+        }
+
         bool wasSelecting = _selecting;
         _selecting = false;
         e.Pointer.Capture(null);                       // always release (double/triple clicks capture on the first press)
@@ -766,10 +808,11 @@ public sealed class TerminalControl : Control
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
-        if (_pointerCol != -1 || _pointerRow != -1 || _hoveredControl is not null)
+        if (_pointerCol != -1 || _pointerRow != -1 || _hoveredControl is not null || _pointerOverIllustration)
         {
             _pointerCol = _pointerRow = -1;
             _hoveredControl = null;
+            _pointerOverIllustration = false;
             InvalidateVisual();
         }
     }
@@ -860,7 +903,7 @@ public sealed class TerminalControl : Control
     {
         Cursor desired = _showWindowControls && TryHitResizeEdge(p, out WindowEdge edge)
             ? ResizeCursorFor(edge)
-            : HiddenCursor;
+            : _pointerOverIllustration ? HandCursor : HiddenCursor;
 
         if (!ReferenceEquals(Cursor, desired))
             Cursor = desired;
@@ -879,10 +922,12 @@ public sealed class TerminalControl : Control
             }
         }
 
-        if (col != _pointerCol || row != _pointerRow)
+        bool overImage = col >= 0 && TryHitIllustration(p, out _);
+        if (col != _pointerCol || row != _pointerRow || overImage != _pointerOverIllustration)
         {
             _pointerCol = col;
             _pointerRow = row;
+            _pointerOverIllustration = overImage;
             InvalidateVisual();
         }
     }
@@ -1249,7 +1294,7 @@ public sealed class TerminalControl : Control
                 RenderScrollbackIndicator(context);
 
             // The mouse pointer inverts the colours of whatever cell it is over (old text-UI style).
-            if (_pointerCol >= 0 && _pointerRow >= 0)
+            if (_pointerCol >= 0 && _pointerRow >= 0 && !_pointerOverIllustration)
                 RenderInvertedCell(context, _pointerRow, _pointerCol, wrapped, total, windowTop, blankRow);
         }
     }
@@ -1440,6 +1485,9 @@ public sealed class TerminalControl : Control
 
     private void RenderRow(DrawingContext context, int screenRow, IReadOnlyList<GlyphCell[]> wrapped, int total, int windowTop, GlyphCell[] blankRow)
     {
+        if (TryRenderImageRow(context, screenRow, windowTop, total))
+            return;
+
         GlyphCell[] cells = RowCells(screenRow, wrapped, total, windowTop, blankRow);
         int columns = _buffer!.Columns;
 
@@ -1456,6 +1504,119 @@ public sealed class TerminalControl : Control
 
         for (int c = 0; c < columns; c++)
             RenderGlyph(context, screenRow, c, cells[c]);
+    }
+
+    private bool TryRenderImageRow(DrawingContext context, int screenRow, int windowTop, int total)
+    {
+        TerminalBuffer buf = _buffer!;
+        if (buf.TitleEnabled && screenRow == 0) return false;
+        if (buf.StatusEnabled && screenRow == buf.Rows - 1) return false;
+
+        int wrappedIdx = windowTop + (screenRow - buf.TextTop);
+        IReadOnlyList<TerminalBuffer.WrappedImage?> images = buf.WrappedRowImages();
+        if (wrappedIdx < 0 || wrappedIdx >= total || wrappedIdx >= images.Count)
+            return false;
+        if (images[wrappedIdx] is not { } slice)
+            return false;
+
+        Bitmap? bmp = BitmapFor(slice.Spec);
+        if (bmp is null) return false;
+
+        double boxW = buf.Columns * _cellWidth;
+        double boxH = slice.SliceCount * _cellHeight;
+        double blockTop = (screenRow - slice.Slice) * _cellHeight;
+
+        double imgAspect = bmp.PixelSize.Width / (double)Math.Max(1, bmp.PixelSize.Height);
+        TerminalBuffer.FittedRect fit = TerminalBuffer.FitImage(boxW, boxH, imgAspect);
+        var rowRect = new Rect(0, screenRow * _cellHeight, boxW, _cellHeight);
+        var dest = new Rect(fit.X, blockTop + fit.Y, fit.Width, fit.Height);
+        var source = new Rect(0, 0, bmp.PixelSize.Width, bmp.PixelSize.Height);
+
+        context.FillRectangle(Brushes.Black, rowRect);
+        using (context.PushClip(rowRect))
+            context.DrawImage(bmp, source, dest);
+        return true;
+    }
+
+    /// <summary>True when <paramref name="p"/> is over a painted still (not the pillarbox).</summary>
+    public bool TryHitIllustration(Point p, out string spec)
+    {
+        spec = "";
+        if (_buffer is null || _cellWidth <= 0 || _cellHeight <= 0) return false;
+
+        double x = p.X - _gridOffsetX;
+        double y = p.Y - _gridOffsetY;
+        int screenCol = (int)Math.Floor(x / _cellWidth);
+        int screenRow = (int)Math.Floor(y / _cellHeight);
+        if (screenCol < 0 || screenRow < _buffer.TextTop || screenCol >= _buffer.Columns || screenRow > _buffer.TextBottom)
+            return false;
+
+        int wrappedIdx = _windowTop + (screenRow - _buffer.TextTop);
+        IReadOnlyList<TerminalBuffer.WrappedImage?> images = _buffer.WrappedRowImages();
+        if (wrappedIdx < 0 || wrappedIdx >= images.Count) return false;
+        if (images[wrappedIdx] is not { } slice) return false;
+
+        Bitmap? bmp = BitmapFor(slice.Spec);
+        if (bmp is null) return false;
+
+        double boxW = _buffer.Columns * _cellWidth;
+        double boxH = slice.SliceCount * _cellHeight;
+        double blockTop = (screenRow - slice.Slice) * _cellHeight;
+        double imgAspect = bmp.PixelSize.Width / (double)Math.Max(1, bmp.PixelSize.Height);
+        TerminalBuffer.FittedRect fit = TerminalBuffer.FitImage(boxW, boxH, imgAspect);
+        var dest = new Rect(fit.X, blockTop + fit.Y, fit.Width, fit.Height);
+        if (!dest.Contains(new Point(x, y))) return false;
+
+        spec = slice.Spec;
+        return true;
+    }
+
+    /// <summary>Cached bitmap for a still spec, or null if it cannot be loaded.</summary>
+    public Bitmap? IllustrationBitmap(string spec) => BitmapFor(spec);
+
+    private Bitmap? BitmapFor(string spec)
+    {
+        if (_imageCache.TryGetValue(spec, out Bitmap? cached))
+            return cached;
+
+        Bitmap? loaded;
+        if (IllustrationCompositor.TrySplit(spec, out string background, out string overlay))
+        {
+            Bitmap? bg = BitmapFor(background);
+            Bitmap? spr = overlay.Length == 0 ? null : BitmapFor(overlay);
+            loaded = bg is null ? null : spr is null ? bg : IllustrationCompositor.Composite(bg, spr, overlay);
+        }
+        else
+        {
+            loaded = TryLoadBitmap(spec);
+        }
+
+        if (loaded is not null)
+            _imageCache[spec] = loaded;
+        return loaded;
+    }
+
+    private static Bitmap? TryLoadBitmap(string spec)
+    {
+        try
+        {
+            if (spec.StartsWith("avares://", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!Uri.TryCreate(spec, UriKind.Absolute, out Uri? uri) || !AssetLoader.Exists(uri))
+                    return null;
+                using Stream stream = AssetLoader.Open(uri);
+                return new Bitmap(stream);
+            }
+
+            if (!File.Exists(spec))
+                return null;
+            using Stream file = File.OpenRead(spec);
+            return new Bitmap(file);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static (TerminalColor fg, TerminalColor bg) Effective(TextStyle style) =>
@@ -1672,5 +1833,12 @@ public sealed class TerminalControl : Control
 
         if (_cellWidth <= 0) _cellWidth = Math.Ceiling(_fontSize * 0.6);
         if (_cellHeight <= 0) _cellHeight = Math.Ceiling(_fontSize * 1.2);
+        SyncImageLayout();
+    }
+
+    private void SyncImageLayout()
+    {
+        if (_buffer is null || _cellHeight <= 0) return;
+        _buffer.CellAspect = _cellWidth / _cellHeight;
     }
 }

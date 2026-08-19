@@ -4,7 +4,7 @@ namespace Faerie.Runtime;
 public sealed class DeathContext(GameContext context)
 {
     public GameContext Context { get; } = context;
-    public GameState State => context.State;
+    public GameState State => Context.State;
 
     /// <summary>When true, the game continues instead of ending.</summary>
     public bool Revived { get; set; }

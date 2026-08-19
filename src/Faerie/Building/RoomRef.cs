@@ -5,7 +5,7 @@ namespace Faerie.Building;
 
 /// <summary>
 /// A forward reference to a <see cref="Room"/> that may not exist yet. Use with
-/// <see cref="RoomFluent.Connect(Room, Direction, RoomRef, bool, Func{GameContext, bool}?, string?)"/>
+/// <see cref="RoomFluent.Connect(Room, Direction, RoomRef, bool, Func{GameContext, bool}?, string?, Func{GameContext, string?}?, Func{GameContext, bool}?)"/>
 /// so exits can be declared from the source room before the destination is constructed.
 /// Bind the ref by registering the room via <see cref="GameBuilder.Register(Room)"/> or
 /// <see cref="GameBuilder.Room(string)"/> (matching <see cref="Element.Id"/>).

@@ -106,3 +106,14 @@ environment variable to `macos`, `windows`, or `linux` before launching.
 
 Opt out with `.WithTuiWindowChrome(false)` on the display builder, or `TerminalWindow.UseTuiWindowChrome
 = false`, to restore the native OS title bar and borders.
+
+## Location stills
+
+Games attach pictures with `.Illustrated(...)` / `RoomArt` (see [`docs/AUTHORING.md`](../../docs/AUTHORING.md#location-illustrations-stills)).
+This host paints each still as a block of rows in the scrollback (letterboxed, 6–20 rows), Infocom order:
+room name, picture, description. Click a still to open a lightbox (Escape, click, Enter, or Space closes it).
+
+An optional overlay spec (`background||overlay`) is chroma-keyed (dusty magenta / fuchsia, not only
+`#FF00FF`) and composited on the right. Overlay filenames containing `-sit-` use a sitting crop.
+
+Headless replay does not paint bitmaps.

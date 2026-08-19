@@ -14,9 +14,66 @@ public sealed class TerminalBuffer : ITerminal
     /// <summary>Maximum retained logical lines (older lines are trimmed).</summary>
     public const int MaxLines = 5000;
 
+    /// <summary>Shortest illustration block, in wrapped rows.</summary>
+    public const int MinImageRows = 6;
+
+    /// <summary>Tallest illustration block, in wrapped rows (~320px at VGA 8×16).</summary>
+    public const int MaxImageRows = 20;
+
+    /// <summary>Used when the host has not yet measured the bitmap (16:9 cinematic).</summary>
+    public const double DefaultImageAspect = 16.0 / 9.0;
+
+    /// <summary>IBM VGA 8×16 cell width/height. Hosts overwrite this from real font metrics.</summary>
+    public const double DefaultCellAspect = 8.0 / 16.0;
+
     private readonly record struct Run(string Text, TextStyle Style);
 
-    private readonly List<List<Run>> _lines = [];
+    private sealed class Line
+    {
+        public List<Run> Runs { get; } = [];
+        public string? ImageSpec { get; set; }
+    }
+
+    /// <summary>
+    /// Rows to reserve so a full-width still keeps <paramref name="imageAspect"/> (width/height).
+    /// Caps on wide terminals; the renderer pillarboxes instead of stretching.
+    /// </summary>
+    public static int ImageDisplayRows(int columns, double cellAspect, double imageAspect, int visibleRows)
+    {
+        columns = Math.Max(1, columns);
+        if (cellAspect <= 0) cellAspect = DefaultCellAspect;
+        if (imageAspect <= 0) imageAspect = DefaultImageAspect;
+        int natural = Math.Max(1, (int)Math.Round(columns * cellAspect / imageAspect, MidpointRounding.AwayFromZero));
+        int cap = Math.Clamp(visibleRows - 2, MinImageRows, MaxImageRows);
+        return Math.Clamp(natural, MinImageRows, cap);
+    }
+
+    /// <summary>Top-left and size of an image fitted inside a box, preserving aspect ratio.</summary>
+    public readonly record struct FittedRect(double X, double Y, double Width, double Height);
+
+    /// <summary>
+    /// Places an image of <paramref name="imageAspect"/> (width/height) inside a box, letterboxing
+    /// or pillarboxing as needed. Origin is the box's top-left.
+    /// </summary>
+    public static FittedRect FitImage(double boxW, double boxH, double imageAspect)
+    {
+        if (boxW <= 0 || boxH <= 0) return new(0, 0, 0, 0);
+        if (imageAspect <= 0) imageAspect = DefaultImageAspect;
+        double destW = boxW;
+        double destH = destW / imageAspect;
+        if (destH > boxH)
+        {
+            destH = boxH;
+            destW = destH * imageAspect;
+        }
+
+        return new((boxW - destW) / 2, (boxH - destH) / 2, destW, destH);
+    }
+
+    /// <summary>One wrapped display row of a location illustration (a horizontal slice of the bitmap).</summary>
+    public readonly record struct WrappedImage(string Spec, int Slice, int SliceCount);
+
+    private readonly List<Line> _lines = [];
     private GlyphCell[]? _titleRow;
     private GlyphCell[]? _statusRow;
     private bool _titleEnabled;
@@ -25,16 +82,20 @@ public sealed class TerminalBuffer : ITerminal
     // Wrap cache (rebuilt when content or width changes).
     private List<GlyphCell[]>? _wrapCache;
     private List<int> _rowLine = [];   // logical-line index each wrapped row belongs to (paragraph map)
+    private List<WrappedImage?> _rowImage = [];
     private int _wrapWidth = -1;
+    private double _wrapCellAspect = -1;
     private int _cursorRow;
     private int _cursorCol;
+    private double _cellAspect = DefaultCellAspect;
+    private Func<string, (int Width, int Height)?>? _resolveImageSize;
 
     public TerminalBuffer(int columns = 80, int rows = 25, TextStyle? defaultStyle = null)
     {
         Columns = Math.Max(1, columns);
         Rows = Math.Max(1, rows);
         DefaultStyle = defaultStyle ?? new TextStyle(TerminalColor.LightGray, TerminalColor.Black);
-        _lines.Add([]);
+        _lines.Add(new Line());
     }
 
     public int Columns { get; private set; }
@@ -58,6 +119,33 @@ public sealed class TerminalBuffer : ITerminal
     /// <summary>True once a title-bar row has been set (i.e. the game defined a title bar).</summary>
     public bool HasTitleContent => _titleRow is not null;
 
+    /// <summary>Glyph cell width/height. VGA 8×16 is 0.5; the Avalonia host sets this from the font.</summary>
+    public double CellAspect
+    {
+        get => _cellAspect;
+        set
+        {
+            if (value <= 0) value = DefaultCellAspect;
+            if (Math.Abs(_cellAspect - value) < 0.0001) return;
+            _cellAspect = value;
+            Dirty();
+        }
+    }
+
+    /// <summary>
+    /// Optional host lookup for a still's pixel size so wrap can reserve the right number of rows.
+    /// Return null to fall back to <see cref="DefaultImageAspect"/>.
+    /// </summary>
+    public Func<string, (int Width, int Height)?>? ResolveImageSize
+    {
+        get => _resolveImageSize;
+        set
+        {
+            _resolveImageSize = value;
+            Dirty();
+        }
+    }
+
     public event Action? Invalidated;
 
     // ---- ITerminal ------------------------------------------------------------------------
@@ -66,29 +154,43 @@ public sealed class TerminalBuffer : ITerminal
     {
         foreach (string part in SplitKeepingNewlines(text))
         {
-            if (part == "\n") _lines.Add([]);
-            else if (part.Length > 0) _lines[^1].Add(new Run(part, style));
+            if (part == "\n") _lines.Add(new Line());
+            else if (part.Length > 0) _lines[^1].Runs.Add(new Run(part, style));
         }
         TrimAndInvalidate();
     }
 
     public void NewLine()
     {
-        _lines.Add([]);
+        _lines.Add(new Line());
+        TrimAndInvalidate();
+    }
+
+    public void WriteImage(string spec)
+    {
+        if (string.IsNullOrWhiteSpace(spec)) return;
+        if (_lines[^1].Runs.Count > 0 || _lines[^1].ImageSpec is not null)
+            _lines.Add(new Line());
+        _lines[^1].ImageSpec = spec;
+        _lines.Add(new Line());
         TrimAndInvalidate();
     }
 
     public void OverwriteLine(string text, TextStyle style)
     {
-        if (_lines.Count == 0) _lines.Add([]);
-        _lines[^1] = text.Length > 0 ? [new Run(text, style)] : [];
+        if (_lines.Count == 0) _lines.Add(new Line());
+        Line line = _lines[^1];
+        line.Runs.Clear();
+        line.ImageSpec = null;
+        if (text.Length > 0)
+            line.Runs.Add(new Run(text, style));
         TrimAndInvalidate();
     }
 
     public void Clear()
     {
         _lines.Clear();
-        _lines.Add([]);
+        _lines.Add(new Line());
         Dirty();
     }
 
@@ -123,7 +225,8 @@ public sealed class TerminalBuffer : ITerminal
     /// <summary>All wrapped display rows for the current width (cached).</summary>
     public IReadOnlyList<GlyphCell[]> WrappedRows()
     {
-        if (_wrapCache is not null && _wrapWidth == Columns) return _wrapCache;
+        if (_wrapCache is not null && _wrapWidth == Columns && _wrapCellAspect == _cellAspect)
+            return _wrapCache;
         Rewrap();
         return _wrapCache!;
     }
@@ -136,6 +239,13 @@ public sealed class TerminalBuffer : ITerminal
     {
         WrappedRows();
         return _rowLine;
+    }
+
+    /// <summary>Illustration slice for each wrapped row, or null when the row is text.</summary>
+    public IReadOnlyList<WrappedImage?> WrappedRowImages()
+    {
+        WrappedRows();
+        return _rowImage;
     }
 
     /// <summary>The caret position (wrapped row index and column) at the end of all content.</summary>
@@ -160,30 +270,59 @@ public sealed class TerminalBuffer : ITerminal
         Dirty();
     }
 
+    private int RowsForImage(string spec)
+    {
+        double imageAspect = DefaultImageAspect;
+        if (_resolveImageSize?.Invoke(spec) is { } size && size.Width > 0 && size.Height > 0)
+            imageAspect = (double)size.Width / size.Height;
+        return ImageDisplayRows(Columns, _cellAspect, imageAspect, VisibleRows);
+    }
+
     private void Rewrap()
     {
         int w = Columns;
         List<GlyphCell[]> rows = [];
         List<int> rowLine = [];
+        List<WrappedImage?> rowImage = [];
         GlyphCell blank = new(' ', DefaultStyle);
 
         List<GlyphCell> cur = [];
         int lastRowLen = 0;
         int logicalLine = 0;
 
-        void FlushRow()
+        foreach (Line line in _lines)
         {
-            GlyphCell[] arr = new GlyphCell[w];
-            for (int i = 0; i < w; i++) arr[i] = i < cur.Count ? cur[i] : blank;
-            rows.Add(arr);
-            rowLine.Add(logicalLine);
-            lastRowLen = cur.Count;
-            cur.Clear();
-        }
+            if (line.ImageSpec is { } spec)
+            {
+                int slices = RowsForImage(spec);
+                GlyphCell[] empty = new GlyphCell[w];
+                for (int i = 0; i < w; i++) empty[i] = blank;
+                for (int slice = 0; slice < slices; slice++)
+                {
+                    rows.Add(empty);
+                    rowLine.Add(logicalLine);
+                    rowImage.Add(new WrappedImage(spec, slice, slices));
+                }
 
-        foreach (List<Run> line in _lines)
-        {
+                lastRowLen = 0;
+                logicalLine++;
+                continue;
+            }
+
             List<GlyphCell> word = [];
+            bool wrapContinuation = false;
+
+            void FlushRow()
+            {
+                GlyphCell[] arr = new GlyphCell[w];
+                for (int i = 0; i < w; i++) arr[i] = i < cur.Count ? cur[i] : blank;
+                rows.Add(arr);
+                rowLine.Add(logicalLine);
+                rowImage.Add(null);
+                lastRowLen = cur.Count;
+                cur.Clear();
+                wrapContinuation = true;
+            }
 
             void EmitWord()
             {
@@ -204,7 +343,7 @@ public sealed class TerminalBuffer : ITerminal
                 word.Clear();
             }
 
-            foreach (Run run in line)
+            foreach (Run run in line.Runs)
             {
                 foreach (char ch in run.Text)
                 {
@@ -212,7 +351,9 @@ public sealed class TerminalBuffer : ITerminal
                     {
                         EmitWord();
                         if (cur.Count >= w) FlushRow();
-                        else if (cur.Count > 0) cur.Add(new GlyphCell(' ', run.Style));
+                        // Keep indent on a logical line; drop a wrap-break space at the start of a continuation row.
+                        else if (cur.Count > 0 || !wrapContinuation)
+                            cur.Add(new GlyphCell(' ', run.Style));
                     }
                     else
                     {
@@ -232,7 +373,9 @@ public sealed class TerminalBuffer : ITerminal
 
         _wrapCache = rows;
         _rowLine = rowLine;
+        _rowImage = rowImage;
         _wrapWidth = w;
+        _wrapCellAspect = _cellAspect;
     }
 
     private GlyphCell[] Fit(IReadOnlyList<GlyphCell> cells)

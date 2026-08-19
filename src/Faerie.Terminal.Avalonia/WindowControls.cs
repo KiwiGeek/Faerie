@@ -151,17 +151,21 @@ public static class WindowCellSnap
     /// Snaps <paramref name="width"/> x <paramref name="height"/> to whole multiples of
     /// <paramref name="cellWidth"/> x <paramref name="cellHeight"/>, never smaller than
     /// <paramref name="minWidth"/> x <paramref name="minHeight"/>. Returns the input unchanged if the
-    /// cell size is not yet known.
+    /// cell size is not yet known. <paramref name="reservedTop"/> is a pixel band (room art) that is
+    /// not part of the glyph grid: it is subtracted before snapping height, then added back.
     /// </summary>
     public static (double Width, double Height) Snap(
-        double width, double height, double cellWidth, double cellHeight, double minWidth, double minHeight)
+        double width, double height, double cellWidth, double cellHeight, double minWidth, double minHeight,
+        double reservedTop = 0)
     {
         if (cellWidth <= 0 || cellHeight <= 0)
             return (width, height);
 
+        reservedTop = Math.Max(0, reservedTop);
         int cols = CellsFor(width, cellWidth, minWidth);
-        int rows = CellsFor(height, cellHeight, minHeight);
-        return (cols * cellWidth, rows * cellHeight);
+        double termMin = Math.Max(cellHeight, minHeight - reservedTop);
+        int rows = CellsFor(Math.Max(cellHeight, height - reservedTop), cellHeight, termMin);
+        return (cols * cellWidth, rows * cellHeight + reservedTop);
     }
 
     private static int CellsFor(double extent, double cell, double min)

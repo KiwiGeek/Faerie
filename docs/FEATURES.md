@@ -67,7 +67,7 @@ See `src/Faerie.Samples.Zork/AGENTS.md` for agent guidance and `ZorkSimplificati
 
 ### AVALONIA — presentation ([#40](https://github.com/KiwiGeek/Faerie/issues/40)–[#42](https://github.com/KiwiGeek/Faerie/issues/42))
 
-Save/load browser; in-window graphics; sound/music.
+Save/load browser; **location stills** (in-transcript pictures + optional chroma-keyed overlay + lightbox); sound/music.
 
 ### CONSOLE ([#43](https://github.com/KiwiGeek/Faerie/issues/43))
 

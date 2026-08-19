@@ -6,6 +6,7 @@
 - Rooms, things, creatures and verbs wired together by C# reference — no magic strings.
 - A flexible parser, verb reactions, and per-turn daemons.
 - Output filters (rewrite/echo/suppress text by room or state).
+- Location stills and optional chroma-keyed overlays (`Room.Illustrated`, `RoomArt`) — painted by the Avalonia host.
 - JSON save/load.
 
 The engine renders through the abstract `Faerie.Presentation.ITerminal`. It has **no UI dependency**;

@@ -41,6 +41,9 @@ public sealed class OutputWriter(ITerminal terminal)
     /// <summary>Writes a blank line.</summary>
     public void Blank() => NewLine();
 
+    /// <summary>Inserts a location illustration into the transcript (no-op on hosts that cannot paint one).</summary>
+    public void PrintImage(string spec) => Terminal.WriteImage(spec);
+
     /// <summary>
     /// Replaces the current output line in place (no newline). Markup is flattened to plain styled text.
     /// </summary>

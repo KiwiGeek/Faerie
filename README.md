@@ -38,7 +38,7 @@ headless test. The engine and terminal live in **one NuGet package** for simplic
 Requires the **.NET 10 SDK**.
 
 ```
-dotnet build Faerie.sln
+dotnet build Faerie.slnx
 dotnet run --project src/Faerie.Samples.HauntedHouse
 dotnet run --project src/Faerie.Samples.Zork
 dotnet test
@@ -108,7 +108,7 @@ for a per-font reference.
 
 - [`docs/AUTHORING.md`](docs/AUTHORING.md) — a complete, beginner-friendly, build-a-game-from-scratch
   walkthrough: rooms, items, scenery, containers, NPCs, custom verbs, synonyms, reactions, flags,
-  timers, win/lose conditions, doors, dark rooms, the bars, fonts/cursor, the native window title and
+  timers, win/lose conditions, doors, dark rooms, location stills, the bars, fonts/cursor, the native window title and
   icon, and a full tiny game you can paste and run.
 - [`docs/FEATURES.md`](docs/FEATURES.md) — index of the [GitHub issue backlog](https://github.com/KiwiGeek/Faerie/issues) (engine, Zork port, Avalonia, console).
 
@@ -170,6 +170,8 @@ daemons (a roaming monster, a candle burning down, a timed trap).
 
 `Describe(...)` is the full room text shown on the first visit and whenever the player `LOOK`s.
 `Brief(...)` is an optional shorter line shown on re-entry to an already-visited room.
+Rooms can also show a **still picture** in the transcript (Avalonia host only) — see
+[Location illustrations](docs/AUTHORING.md#location-illustrations-stills).
 
 ### The fake terminal
 

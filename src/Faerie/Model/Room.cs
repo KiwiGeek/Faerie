@@ -1,3 +1,4 @@
+using Faerie.Presentation;
 using Faerie.Runtime;
 
 namespace Faerie.Model;
@@ -44,6 +45,18 @@ public sealed class Room : Element
     /// <summary>Resolves the banner title, falling back to <see cref="Element.Name"/>.</summary>
     public string ResolveShortTitle(GameContext context) =>
         ShortTitleFactory?.Invoke(context) ?? ShortTitle ?? Name;
+
+    /// <summary>
+    /// Optional location illustration shown in the transcript under the room name (Infocom order:
+    /// name, still, description). Null means no picture. The engine never loads the image.
+    /// </summary>
+    public RoomArt? Art { get; set; }
+
+    /// <summary>Dynamic illustration; overrides <see cref="Art"/> when set.</summary>
+    public Func<GameContext, RoomArt?>? ArtFactory { get; set; }
+
+    /// <summary>Resolves the current illustration, or null if this room has none.</summary>
+    public RoomArt? ResolveArt(GameContext context) => ArtFactory?.Invoke(context) ?? Art;
 
     /// <summary>
     /// When true the room is unlit unless <see cref="IsLitFactory"/> returns true or an active

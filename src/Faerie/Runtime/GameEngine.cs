@@ -40,6 +40,7 @@ public sealed class GameEngine
     private readonly List<ScheduledTimer> _timers;
     private readonly List<string> _undoSnapshots = [];
     private string? _lastSuccessfulCommand;
+    private string? _lastRoomArtSpec;
 
     private const int MaxUndoDepth = 50;
 
@@ -102,6 +103,13 @@ public sealed class GameEngine
     /// <see cref="Thread.Sleep(int)"/> when unset.
     /// </summary>
     public Action<int>? PresentationDelay { get; set; }
+
+    /// <summary>
+    /// Optional host hook fired whenever location art is resolved (including <see langword="null"/>
+    /// for a dark room or a room with no picture). The picture itself is written into the transcript
+    /// via <see cref="ITerminal.WriteImage"/>; this hook is for tests and hosts that want a side channel.
+    /// </summary>
+    public Action<RoomArt?>? ShowRoomArt { get; set; }
 
     internal IPlayerInput RequirePlayerInput() =>
         PlayerInput ?? throw new InvalidOperationException(
@@ -239,7 +247,7 @@ public sealed class GameEngine
             return;
         }
 
-        if (NoTurn.Contains(verb.Id))
+        if (NoTurn.Contains(verb.Id) || !verb.TakesTurn)
         {
             RunCommands(verb, command, input, recordForAgain: false);
             RefreshBars();
@@ -272,7 +280,10 @@ public sealed class GameEngine
         RefreshBars();
 
         if (!IsFinished)
+        {
+            PrintRoomArt(force: false);
             RefreshRoomDisplayIfEnabled();
+        }
 
         // Announce the ending only on the turn it actually happens.
         if (State.IsOver && !wasOver)
@@ -318,6 +329,7 @@ public sealed class GameEngine
         _undoSnapshots.RemoveAt(_undoSnapshots.Count - 1);
         RestoreSnapshot(snap);
         Out.PrintLine("[Previous turn undone.]");
+        _lastRoomArtSpec = null;
         RefreshBars();
     }
 
@@ -427,6 +439,30 @@ public sealed class GameEngine
         PresentRoomInfocom(moment);
     }
 
+    /// <summary>
+    /// Writes the current room's illustration into the transcript. When <paramref name="force"/> is
+    /// false, a picture is only reprinted if the resolved spec changed (so WAIT does not spam).
+    /// </summary>
+    public void PrintRoomArt(bool force = false)
+    {
+        Room room = State.CurrentRoom;
+        RoomArt? art = new Scope(State, _context).IsLit(room) ? room.ResolveArt(_context) : null;
+        ShowRoomArt?.Invoke(art);
+
+        string? spec = art?.DisplaySpec;
+        if (string.IsNullOrEmpty(spec))
+        {
+            _lastRoomArtSpec = null;
+            return;
+        }
+
+        if (!force && spec == _lastRoomArtSpec)
+            return;
+
+        _lastRoomArtSpec = spec;
+        Out.PrintImage(spec);
+    }
+
     /// <summary>Prints the current room's heading, description, contents and exits.</summary>
     public void DescribeCurrentRoom(bool verbose) =>
         PresentRoom(verbose ? RoomDescribeMoment.Look : RoomDescribeMoment.ReEnter);
@@ -438,6 +474,7 @@ public sealed class GameEngine
 
         Out.Blank();
         Out.PrintLine($"{{bold}}{{fg:white}}{room.Name}{{/}}{{/}}");
+        PrintRoomArt(force: true);
 
         if (!scope.IsLit(room))
         {

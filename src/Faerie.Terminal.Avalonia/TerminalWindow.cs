@@ -2,16 +2,18 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 
 namespace Faerie.Terminal.Avalonia;
 
 /// <summary>
-/// A ready-made window that hosts a <see cref="TerminalControl"/> filling the whole client area,
-/// with F11 (or Alt+Enter) toggling fullscreen. Games can use this directly or host the control in
-/// their own window.
+/// A ready-made window that hosts a <see cref="TerminalControl"/> filling the client area.
+/// F11 (or Alt+Enter) toggles fullscreen. Clicking a location still opens a lightbox.
 /// </summary>
 public class TerminalWindow : Window
 {
+    private readonly ImageLightbox _lightbox = new();
     private bool _useTuiWindowChrome = true;
     private bool _adjustingSize;   // guards re-entrant Width/Height writes while snapping
     private bool _chromeReady;     // true once the constructor has wired up Terminal (OnPropertyChanged fires during the base ctor, before that)
@@ -26,15 +28,34 @@ public class TerminalWindow : Window
         MinHeight = 300;
 
         Terminal = new TerminalControl();
-        Content = Terminal;
+        Grid root = new();
+        root.Children.Add(Terminal);
+        root.Children.Add(_lightbox);
+        Content = root;
 
         Terminal.WindowControlInvoked += OnWindowControlInvoked;
         Terminal.WindowMoveRequested += OnWindowMoveRequested;
         Terminal.WindowResizeRequested += OnWindowResizeRequested;
         Terminal.CellMetricsChanged += SnapToCellGrid;
+        Terminal.IllustrationActivated += OnIllustrationActivated;
+        _lightbox.Closed += RestoreTerminalFocus;
 
         ApplyWindowChromeMode();
         _chromeReady = true;
+    }
+
+    private void RestoreTerminalFocus()
+    {
+        // Pointer-close runs inside the overlay's press handler; wait until that event finishes
+        // or Avalonia will drop the focus we just set.
+        Dispatcher.UIThread.Post(() => Terminal.Focus(), DispatcherPriority.Input);
+    }
+
+    private void OnIllustrationActivated(string spec)
+    {
+        Bitmap? bmp = Terminal.IllustrationBitmap(spec);
+        if (bmp is not null)
+            _lightbox.Show(bmp);
     }
 
     private void OnWindowControlInvoked(WindowControlKind kind)
@@ -81,7 +102,8 @@ public class TerminalWindow : Window
         double cellW = Terminal.CellPixelWidth, cellH = Terminal.CellPixelHeight;
         if (cellW <= 0 || cellH <= 0) return;
 
-        (double w, double h) = WindowCellSnap.Snap(ClientSize.Width, ClientSize.Height, cellW, cellH, MinWidth, MinHeight);
+        (double w, double h) = WindowCellSnap.Snap(
+            ClientSize.Width, ClientSize.Height, cellW, cellH, MinWidth, MinHeight);
         SetClientPixelSize(w, h);
     }
 
@@ -142,6 +164,13 @@ public class TerminalWindow : Window
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (_lightbox.IsOpen && e.Key is Key.Escape or Key.Enter or Key.Space or Key.Back)
+        {
+            _lightbox.Hide();
+            e.Handled = true;
+            return;
+        }
+
         bool altEnter = e.Key == Key.Enter && e.KeyModifiers.HasFlag(KeyModifiers.Alt);
         if (e.Key == Key.F11 || altEnter)
         {
